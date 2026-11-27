@@ -154,10 +154,24 @@ def build_settings_structure(original_data, module_info, core_sections, skills_e
         "order": order,
         "isThemeCategory": True,
     }
+    order += 1
+    categories["keyboard"] = {
+        "title": "Keyboard",
+        "description": "Rebind the chat's keyboard shortcuts",
+        "order": order,
+        "isThemeCategory": True,
+    }
+    order += 1
     categories["system_prompt"] = {
         "title": "System Prompt",
         "description": "See the current system prompt",
         "order": 100,
+        "isThemeCategory": True,
+    }
+    categories["system_updates"] = {
+        "title": "Updates",
+        "description": "Check the git remote for new versions and update OpenLumara",
+        "order": 101,
         "isThemeCategory": True,
     }
     categories["system_logs"] = {

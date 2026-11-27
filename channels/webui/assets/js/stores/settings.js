@@ -33,6 +33,7 @@ SETTINGS_STORE = {
 
     get sortedCategories() {
         return Object.entries(this.categories)
+            .filter(([cat]) => cat !== 'system_updates')
             .sort(([a, catA], [b, catB]) => (catA.order || 0) - (catB.order || 0));
     },
 

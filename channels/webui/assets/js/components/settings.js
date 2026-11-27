@@ -80,10 +80,10 @@ function settingsModal() {
         },
         
         // --- Viewport ---
-        mobile: window.innerWidth <= 768,
+        mobile: window.isMobileViewport(),
 
         // Theme state (synced with Alpine store)
-        themeFamily: localStorage.getItem('themeFamily') || 'monochrome',
+        themeFamily: localStorage.getItem('themeFamily') || 'pro-oled',
         themeMode: localStorage.getItem('themeMode') || 'dark',
 
         // Font settings
@@ -97,9 +97,12 @@ function settingsModal() {
         tokenFadeEnabled: localStorage.getItem('tokenFadeEnabled') !== 'false',
         // start the live processing chain collapsed (localStorage; default off)
         collapseChainDefault: localStorage.getItem('collapseChainDefault') === 'true',
+        pinnedPromptsEnabled: localStorage.getItem('pinnedPromptsEnabled') !== 'false',
+        frostedGlassEnabled: localStorage.getItem('frostedGlassEnabled') !== 'false',
         // 'Step display mode' dropdown: default | thinking | steps.
         stepDisplayMode: localStorage.getItem('stepDisplayMode') || 'default',
         tokenFadeMs: localStorage.getItem('tokenFadeMs') || '750',
+        autoUpdateCheck: localStorage.getItem('autoUpdateCheck') !== 'false',
 
         get activeNavCategory() {
             return this.activeModule ? 'modules' : 
@@ -111,7 +114,11 @@ function settingsModal() {
             this.themeFamily = Alpine.store('theme').family;
             this.themeMode = Alpine.store('theme').mode;
 
-            this.activeCategory = "appearance";
+            const aimed = Alpine.store('ui').settingsCategory;
+            this.activeCategory = (aimed && Alpine.store('settings').categories?.[aimed])
+                ? aimed
+                : "appearance";
+            Alpine.store('ui').settingsCategory = null;
 
             // restore which sidebar categories were folded away last time
             try {
@@ -128,12 +135,14 @@ function settingsModal() {
             // always pull fresh settings from the backend on every open
             if (!window.ADMIN_SETTINGS_DISABLED) {
                 await Alpine.store('settings').load();
+
+                if (this.autoUpdateCheck) Alpine.store('system').checkForUpdates();
             }
         },
 
         // called from @resize.window.debounce on the modal root
         checkMobile() {
-            const newMobile = window.innerWidth <= 768;
+            const newMobile = window.isMobileViewport();
             if (newMobile !== this.mobile) {
                 this.mobile = newMobile;
             }
@@ -363,10 +372,31 @@ function settingsModal() {
             localStorage.setItem('collapseChainDefault', this.collapseChainDefault);
         },
 
+        handleFrostedGlassToggle() {
+            this.frostedGlassEnabled = !this.frostedGlassEnabled;
+            localStorage.setItem('frostedGlassEnabled', this.frostedGlassEnabled);
+            document.body.classList.toggle('no-frosted', !this.frostedGlassEnabled);
+        },
+
+        handlePinnedPromptsToggle() {
+            this.pinnedPromptsEnabled = !this.pinnedPromptsEnabled;
+            localStorage.setItem('pinnedPromptsEnabled', this.pinnedPromptsEnabled);
+
+            if (this.pinnedPromptsEnabled) Alpine.store('chat').recomputePromptPin();
+            else Alpine.store('chat').clearPromptPin();
+        },
+
         // 'Step display mode' dropdown (default | thinking | steps)
         handleStepDisplayModeChange(mode) {
             this.stepDisplayMode = mode;
             localStorage.setItem('stepDisplayMode', mode);
+        },
+
+        handleAutoUpdateCheckToggle() {
+            this.autoUpdateCheck = !this.autoUpdateCheck;
+            localStorage.setItem('autoUpdateCheck', this.autoUpdateCheck);
+
+            if (this.autoUpdateCheck) Alpine.store('system').checkForUpdates();
         },
 
         handleTokenFadeSpeed(ms) {

@@ -6,6 +6,7 @@ let serverShutdownSeen = false;
 let wsClosedAt = null;
 
 let wsHeartbeatTimer = null;
+let wsReconnectTimer = null;
 window.wsLastRx = Date.now();
 
 // intended to be used to queue up messages for sending to the backend in case the
@@ -17,6 +18,8 @@ let streamFinalizing = false;
 
 
 async function connectWebSocket() {
+    wsReconnecting = false;
+
     const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const token = window.apiToken || '';
     const tokenParam = token ? `?token=${encodeURIComponent(token)}` : '';
@@ -96,8 +99,9 @@ async function connectWebSocket() {
             }
             notice += " [" + event.code + (event.reason ? ' - ' + event.reason : '') + "]";
             Alpine.store('ui').notice = notice;
-            stream = Alpine.store("stream")
-            stream.state = 'idle';
+            const stream = Alpine.store('stream');
+            releaseLiveTurn();
+            await stream.clear(true);
 
             await scheduleWsReconnect();
         }
@@ -111,10 +115,110 @@ async function connectWebSocket() {
 }
 
 async function scheduleWsReconnect() {
+    if (wsReconnectTimer !== null) return;
+
+    wsReconnecting = true;
     console.log(`attempting to reconnect to websocket..`);
-    setTimeout(function () {
+    wsReconnectTimer = setTimeout(function () {
+        wsReconnectTimer = null;
         connectWebSocket();
     }, 1000);
+}
+
+async function stopActiveStream() {
+    const sent = await simpleSocketSend({ type: 'stop' });
+    AudioManager.stopProcessingSound();
+    Alpine.store('stream').state = 'idle';
+    return sent;
+}
+
+// upsert a step snapshot into a turn's steps array (sorted by step number).
+// returns true if content grew (used to gate sounds).
+function applyStep(turn, step) {
+    const steps = turn.steps ?? (turn.steps = []);
+    const stepIdx = steps.findIndex(s => s.step === step.step);
+    let grew = false;
+    if (stepIdx >= 0) {
+        const prev = steps[stepIdx];
+        grew = (step.reasoning_content || '').length !== (prev.reasoning_content || '').length
+            || (step.content || '').length !== (prev.content || '').length;
+        Object.assign(prev, step);
+    } else {
+        steps.push(step);
+        steps.sort((a, b) => a.step - b.step);
+        grew = true;
+    }
+    return grew;
+}
+
+function applyFinal(turn, messages) {
+    turn.final_messages = messages || [];
+    return turn.final_messages.length > 0;
+}
+
+// resolve which turn a lane-tagged event targets. Root events target the live
+// turn (created here); nested events (parent_id set) target their own inline
+// chain in stream.nestedChains, created on first sight so they never merge
+// into the parent's step numbering.
+function ensureRootLiveTurn(stream, chat, rootStreamId) {
+    const isLive = (t) => t && t.live === true;
+    if (!isLive(stream.turn)) {
+        const last = chat.turnHistory[chat.turnHistory.length - 1];
+        if (isLive(last) && ((last.steps ?? []).length > 0 ||
+            Object.values(stream.nestedChains).some(c => c.parent_id === last.stream_id))) {
+            stream.turn = last;
+        } else {
+            while (chat.turnHistory.length > 0 &&
+                   chat.turnHistory[chat.turnHistory.length - 1].role === 'assistant' &&
+                   !isLive(chat.turnHistory[chat.turnHistory.length - 1])) {
+                chat.turnHistory.pop();
+            }
+            stream.turn = { role: "assistant", live: true, steps: [], final_messages: [] };
+            chat.turnHistory.push(stream.turn);
+        }
+    } else if (!chat.turnHistory.includes(stream.turn)) {
+        chat.turnHistory.push(stream.turn);
+    }
+    // stamp the root lane id so nestedChildren(turn.stream_id, ...) can find children
+    if (rootStreamId != null) stream.turn.stream_id = rootStreamId;
+    return stream.turn;
+}
+
+function ensureLaneTurn(stream, chat, data) {
+    const streamId = data.stream_id;
+    const isNested = data.parent_id != null && streamId != null;
+
+    if (isNested) {
+        // make sure a host root turn exists so the inline chain has somewhere
+        // to render even if the answer turn hasn't emitted a step yet (e.g. a
+        // compaction that fired while the user message was still being processed)
+        ensureRootLiveTurn(stream, chat, data.parent_id);
+
+        let chain = stream.nestedChains[streamId];
+        if (!chain) {
+            chain = {
+                role: "assistant", live: true, steps: [], final_messages: [],
+                stream_id: streamId, parent_id: data.parent_id,
+                attach_step: data.attach_step ?? 0, nested: [],
+            };
+            stream.nestedChains[streamId] = chain;
+        }
+        if (data.attach_step != null) chain.attach_step = data.attach_step;
+        return { turn: chain, nested: true };
+    }
+
+    return { turn: ensureRootLiveTurn(stream, chat, streamId), nested: false };
+}
+
+function releaseLiveTurn() {
+    const stream = Alpine.store('stream');
+    const chat = Alpine.store('chat');
+    const turn = stream.turn;
+
+    if (turn && turn.live === true) {
+        const idx = chat.turnHistory.indexOf(turn);
+        if (idx >= 0) chat.turnHistory.splice(idx, 1);
+    }
 }
 
 async function handleWebSocketMessage(data) {
@@ -157,7 +261,7 @@ async function handleWebSocketMessage(data) {
             stream.userMsg = data.message;
 
             // reload chat from backend so that the new user message shows up
-            await chat.reloadChat();
+            await chat.queueReloadChat();
 
             // force scroll to bottom
             await ui.forceScrollToBottom();
@@ -168,75 +272,57 @@ async function handleWebSocketMessage(data) {
 
         case "turn_step":
         case "turn_final": {
-            // step-based stream
-            if (stream.turn.length <= 0) {
-                while (chat.turnHistory.length > 0 &&
-                       chat.turnHistory[chat.turnHistory.length - 1].role === 'assistant' &&
-                       chat.turnHistory[chat.turnHistory.length - 1].live !== true) {
-                    chat.turnHistory.pop();
-                }
+            const { turn, nested } = ensureLaneTurn(stream, chat, data);
 
-                stream.turn = {role: "assistant", live: true, steps: [], final_messages: []};
-                chat.turnHistory.push(stream.turn);
-                Alpine.store('ui').syncMountWindows();
-            }
-
+            let grew = false;
             if (data_type === "turn_step") {
-                const step = data.step;
-                const steps = stream.turn.steps;
-                const stepIdx = steps.findIndex(s => s.step === step.step);
-
-                let grew = false;
-                if (stepIdx >= 0) {
-                    const prev = steps[stepIdx];
-                    grew = (step.reasoning_content || '').length !== (prev.reasoning_content || '').length
-                        || (step.content || '').length !== (prev.content || '').length;
-                    Object.assign(prev, step);
-                } else {
-                    steps.push(step);
-                    steps.sort((a, b) => a.step - b.step);
-                    grew = true;
-                }
-
-                if (grew) {
-                    stream.processing = {};
-                    stream.modelLoad = null;
-                    AudioManager.stopProcessingSound();
-                    AudioManager.play("token");
-                    if (!responseSoundPlayed) {
-                        AudioManager.play("response_start");
-                        responseSoundPlayed = true;
-                    }
-                }
-
-                if (step.is_cmd) {
+                grew = applyStep(turn, data.step);
+                if (data.step.is_cmd) {
                     await chat.reloadChats();
                     await chat.reloadCategories();
                 }
             } else {
                 // authoritative final snapshot: replace wholesale, the
                 // empty list is a retract (content slid back into the chain)
-                stream.turn.final_messages = data.messages || [];
-
-                if (stream.turn.final_messages.length > 0) {
-                    stream.processing = {};
-                    stream.modelLoad = null;
-                    AudioManager.stopProcessingSound();
-                    AudioManager.play("token");
-                    if (!responseSoundPlayed) {
-                        AudioManager.play("response_start");
-                        responseSoundPlayed = true;
-                    }
-                }
-
-                if (stream.turn.final_messages.some(m => m.is_cmd)) {
+                grew = applyFinal(turn, data.messages);
+                if ((turn.final_messages ?? []).some(m => m.is_cmd)) {
                     await chat.reloadChats();
                     await chat.reloadCategories();
                 }
             }
 
+            if (grew) {
+                stream.processing = {};
+                stream.modelLoad = null;
+                AudioManager.stopProcessingSound();
+                AudioManager.play("token");
+                if (!responseSoundPlayed) {
+                    AudioManager.play("response_start");
+                    responseSoundPlayed = true;
+                }
+            }
+
             // scroll
             await ui.scrollToBottom();
+            break;
+        }
+
+        // a nested lane (compaction/subagent) finished: settle just that inline
+        // chain so it collapses like any other finished agentchain, and drop it
+        // from the live registry. the parent chain and root stay untouched.
+        case "turn_lane_end": {
+            const chain = stream.nestedChains[data.stream_id];
+            if (chain) {
+                (chain.steps ?? []).forEach(s => {
+                    s.reasoning_live = false;
+                    s.is_tail = false;
+                    if (s.status === 'thinking' && (!s.tool_calls || s.tool_calls.length === 0)) {
+                        s.status = 'thoughts';
+                    }
+                    if (s.label === 'Thinking..') s.label = 'Thoughts';
+                });
+                chain.live = false;
+            }
             break;
         }
 
@@ -252,9 +338,17 @@ async function handleWebSocketMessage(data) {
             // this is required for the stream not to bog down,
             // and it saves tremendously on network use
             const delta = data.delta;
-            if (!delta || stream.turn.length <= 0) break;
+            // route the delta to its lane; a delta always trails a turn_step
+            // that already created the lane, so skip if the lane is unknown
+            let laneTurn;
+            if (data.parent_id != null && data.stream_id != null) {
+                laneTurn = stream.nestedChains[data.stream_id];
+            } else {
+                laneTurn = stream.turn;
+            }
+            if (!delta || !laneTurn || !laneTurn.steps) break;
 
-            const step = stream.turn.steps.find(s => s.step === delta.step);
+            const step = laneTurn.steps.find(s => s.step === delta.step);
             if (!step) break;
 
             for (const a of delta.append || []) {
@@ -284,9 +378,16 @@ async function handleWebSocketMessage(data) {
 
         case "turn_final_delta": {
             const delta = data.delta;
-            if (!delta || stream.turn.length <= 0) break;
+            // resolve the delta's lane (nested chain vs root turn) before folding
+            let laneTurn;
+            if (data.parent_id != null && data.stream_id != null) {
+                laneTurn = stream.nestedChains[data.stream_id];
+            } else {
+                laneTurn = stream.turn;
+            }
+            if (!delta || !laneTurn || !laneTurn.final_messages) break;
 
-            const finals = stream.turn.final_messages;
+            const finals = laneTurn.final_messages;
             const last = finals && finals[finals.length - 1];
             if (!last) break;
 
@@ -382,8 +483,10 @@ async function handleWebSocketMessage(data) {
             // process tokens based on their type
             switch (token_type) {
                 case "error":
+                    AudioManager.stopProcessingSound();
                     stream.modelLoad = null;
-                    // restore the user's last input
+                    releaseLiveTurn();
+                    await stream.clear(true);
                     if (!chat.user_input && chat.last_user_input) {
                         chat.user_input = chat.last_user_input;
                     }
@@ -430,11 +533,10 @@ async function handleWebSocketMessage(data) {
 
         case "sync":
             // make sure we sync chat
-            chat.turnHistory = [];
             await stream.clear();
-            await chat.reloadChat();
+            await chat.resyncWindow();
 
-            if (ui.scrollToTurnIndex) {
+            if (ui.scrollToTurnIndex !== null) {
                 await ui.scrollToTurn(ui.scrollToTurnIndex);
             } else {
                 await ui.forceScrollToBottom();
@@ -458,12 +560,17 @@ async function handleWebSocketMessage(data) {
              * this prevents UI flicker that comes from re-rendering the entire turn history
              */
 
+            if (typeof data.revision === 'number') chat.serverRevision = data.revision;
+
             streamFinalizing = true;
 
             const foldEl = document.querySelector('.agent-chain.is-streaming .agent-chain-body');
             if (foldEl && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 const foldMsgs = document.getElementById('messages');
                 foldEl.style.overflow = 'hidden';
+                const foldBubble = foldEl.closest('.message.assistant');
+                if (foldBubble) { foldBubble.style.minHeight = ''; }
+                foldEl.style.minHeight = '';
                 const fold = foldEl.animate(
                     [{ height: foldEl.offsetHeight + 'px' }, { height: '0px' }],
                     { duration: 250, easing: 'ease-in-out', fill: 'forwards' }
@@ -512,8 +619,6 @@ async function handleWebSocketMessage(data) {
                 chat.turnHistory.push(stream.turn);
             }
 
-            Alpine.store('ui').syncMountWindows();
-
             // then clear the user message placeholder and the current turn
             await stream.clear();
 
@@ -523,7 +628,7 @@ async function handleWebSocketMessage(data) {
             await ui.scrollToBottom('messages');
 
             // and finally, sync back up with the backend
-            await chat.reloadChat();
+            await chat.queueReloadChat();
             await chat.reloadChats();
 
             await ui.scrollToBottom('messages');

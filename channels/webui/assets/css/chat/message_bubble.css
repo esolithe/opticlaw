@@ -18,7 +18,8 @@
         position: relative;
         max-width: var(--message-max-width, 75%);
         width: fit-content;
-        backdrop-filter: blur(10px);
+
+        backdrop-filter: none;
 
         /* the edit textarea fills the relative width (100%) */
         &:has(.editing) {
@@ -156,8 +157,8 @@
         }
 
         &.user {
-            background: var(--bg-message-user);
-            border: 1px solid var(--border-user);
+            background: transparent;
+            border: 1px solid var(--border-color);
             border-bottom-right-radius: var(--radius-sm);
             color: var(--text-primary);
             word-break: break-word;
@@ -211,39 +212,38 @@
 
                     button {
                         padding: 7px 20px;
-                        border: 1px solid var(--border-color);
-                        border-radius: var(--radius-sm);
-                        background: var(--button-bg);
-                        color: var(--text-primary);
                         font-size: 14px;
-                        font-weight: 500;
                         font-family: var(--font-primary);
                         cursor: pointer;
                         transition: all 0.15s ease;
+                        border: 1px solid var(--border-color);
+                        border-radius: var(--radius-sm);
 
-                        &:hover:not(:disabled) {
-                            border-color: var(--accent);
-                            box-shadow: var(--shadow-soft);
-                        }
-
-                        &:active:not(:disabled) {
-                            transform: translateY(0);
-                        }
-
-                        &:disabled {
-                            opacity: 0.4;
-                            cursor: not-allowed;
-                        }
-
-                        &:nth-child(2) {
+                        &.save-btn {
                             background: var(--accent);
-                            border-color: var(--accent);
                             color: var(--bg-primary);
                             font-weight: 600;
 
                             &:hover:not(:disabled) {
                                 box-shadow: 0 0 16px var(--accent-glow);
                             }
+                        }
+
+                        &.cancel-btn {
+                            background: var(--button-bg);
+                            color: var(--text-primary);
+                            font-weight: 500;
+
+                            &:hover:not(:disabled) {
+                                box-shadow: none;
+                                border-color: var(--accent);
+                            }
+                        }
+
+
+                        &:disabled {
+                            opacity: 0.4;
+                            cursor: not-allowed;
                         }
                     }
                 }
@@ -265,4 +265,8 @@
             }
         }
     }
+}
+
+html.has-bg .message-wrapper .message {
+    backdrop-filter: blur(10px);
 }

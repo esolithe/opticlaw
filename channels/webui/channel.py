@@ -92,41 +92,53 @@ class Webui(core.channel.Channel, ui_extensions.UiExtensionsMixin):
             "description": "What port to run the WebUI on. Set this to 80 to be able to access it like a normal website, and anything else to access it on that port (for example http://yourdomain.org:3000)",
             "default": 3000
         },
+        "allowed_domains": {
+            "default": [],
+            "description": "Domains/addresses that are allowed to connect to the webui. This always includes the domain you've set in network mode by default, but you can add more here! Use a format like `your-domain`, `your-domain:8080` or `https://your-domain:8080`"
+        },
         "trusted_networks": {
             # defaults include common local networks, and tailscale (100.64.0.0/10)
             "default": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"],
             "description": "Because logins are disabled, you need protection from outside intruders (think of this like a firewall). Specify a list of IP ranges that are allowed to request private data from the webui's API. Clients in these ranges get full access while those coming from outside your network are refused. Set it to just your LAN's range (such as `192.168.0.0/24`) to tighten it, or to [] to only ever allow the machine itself.",
             "depends": {"require_login": False}
         },
-        "enable_chat_header": {
-            "description": "Whether to enable the header at the top of a chat. Disabling this removes access to all graphical controls, and strips the interface down to a very basic chat. You might want this for public instances!",
-            "default": True
-        },
-        "enable_title": {
-            "default": True,
-            "description": "Whether to show a fancy title in the header",
-            "depends": "enable_chat_header"
-        },
         "title": {
-            "default": "OpenLumara",
-            "depends": {"enable_chat_header": True, "enable_title": True}
+            "description": "What title to use for the page. Shows up in your browser tab and window title",
+            "default": "OpenLumara"
         },
         "enable_model_switcher": {
             "description": "Whether to show a model dropdown in the header, so you can quickly switch models without opening the settings. Disabled on mobile due to lack of space.",
             "default": True,
             "depends": "enable_chat_header",
         },
-        "enable_streaming_state_display": {
-            "description": "Whether to show an indicator in the header that tells you what the AI is currently doing. Very useful! Disabled on mobile due to lack of space.",
-            "default": False,
-            "depends": "enable_chat_header",
+        "message_style": {
+            "description": "How messages should look",
+            "type": "select",
+            "options": {
+                "page": "Display the chat like a page, with the AI's responses taking up the full width. Looks professional.",
+                "chat": "Display the chat using chat bubbles, like a chat/texting app. More casual!"
+            },
+            "default": "page"
         },
         "enable_chain_expansion": {
             "description": "Whether the processing chain can be expanded to view the AI's thoughts and intermediate steps. When disabled, it stays locked in its collapsed state (showing only 'Processing..'/'Thinking..' labels), so you always see that the AI is busy without being able to peek inside. Very useful for public instances!",
             "default": True
         },
+        "dock_input_bar": {
+            "description": "Whether the input bar is docked to the bottom of the page (full width, no rounded corners) instead of floating as a rounded pill above it.",
+            "default": False
+        },
         "enable_context_pill": {
             "description": "Whether to show the context usage pill next to the message input.",
+            "default": True
+        },
+        "enable_model_switcher": {
+            "description": "Whether to show a model dropdown in the input bar, so you can quickly switch models without opening the settings. Disabled on mobile due to lack of space.",
+            "default": True,
+            "depends": "enable_chat_header",
+        },
+        "enable_thinking_toggle": {
+            "description": "Whether to show the thinking toggle button in the input bar, so you can quickly turn model reasoning on and off without opening the settings.",
             "default": True
         },
         "enable_file_upload": {
@@ -139,6 +151,10 @@ class Webui(core.channel.Channel, ui_extensions.UiExtensionsMixin):
         },
         "enable_sidebar": {
             "description": "Whether to enable the sidebar at the left of the screen. Without it, you can\'t switch chats the graphical way, but you can still use commands like `/chat`!",
+            "default": True
+        },
+        "enable_floating_sidebar_button": {
+            "description": "Whether to show the floating button on phones and tablets, that opens the sidebar",
             "default": True
         },
         "show_unsafe_settings": {
@@ -166,10 +182,6 @@ class Webui(core.channel.Channel, ui_extensions.UiExtensionsMixin):
             "description": "How many days to stay logged in for",
             "default": 30,
             "depends": "require_login"
-        },
-        "extra_allowed_origins": {
-            "default": [],
-            "description": "Extra origins allowed to open WebSockets to this webui. You NEED this when OpenLumara sits behind a reverse proxy or HTTPS tunnel (e.g. https://mybox:8443 fronting 127.0.0.1:3000): the browser sends that public URL as the Origin, which no longer matches the bound host/port, and every websocket gets rejected. Scheme-less entries like \"crystal-ai:8006\" match that host+port over any scheme. Exact matches only - no wildcards."
         }
     }
 
@@ -196,7 +208,7 @@ class Webui(core.channel.Channel, ui_extensions.UiExtensionsMixin):
 
         # allow extra allowed origins, for if you use a custom domain name
         # otherwise, the websocket will refuse the connection
-        for spec in (self.config.get("extra_allowed_origins") or []):
+        for spec in (self.config.get("allowed_domains") or []):
             if not isinstance(spec, str) or not spec.strip():
                 continue
                 
@@ -217,7 +229,7 @@ class Webui(core.channel.Channel, ui_extensions.UiExtensionsMixin):
             ):
                 spec_port = None
                 
-            if spec_port != origin_port:
+            if spec_port and spec_port != origin_port:
                 continue
             if has_scheme and parsed_spec.scheme != parsed.scheme:
                 continue
@@ -383,6 +395,15 @@ Edit the config file for this, or use /config
 
         self.log("webui", f"Starting WebUI on {self.url}")
 
+        allowed_domains = []
+        for allowed_domain in self.config.get("allowed_domains"):
+            spec = allowed_domain.strip().lower().rstrip("/")
+            has_scheme = "://" in spec
+            parsed_spec = urllib.parse.urlsplit(spec if has_scheme else "//" + spec)
+            spec_host = (parsed_spec.hostname or "").lower()
+
+            allowed_domains.append(spec_host)
+
         # serve the app using uvicorn
         config = uvicorn.Config(
             self.app,
@@ -391,7 +412,7 @@ Edit the config file for this, or use /config
 
             # this makes it work in situations where https and http content are served mixed
             proxy_headers=True,
-            forwarded_allow_ips = "127.0.0.1",
+            forwarded_allow_ips = [self.host, *allowed_domains],
 
             ws_ping_interval=20,
             ws_ping_timeout=90,
@@ -413,6 +434,22 @@ Edit the config file for this, or use /config
         })
 
     async def on_stream(self, stream):
+        # each on_stream invocation gets its own lane id. the root (depth-1)
+        # stream is the real answer turn; nested invocations (context compaction,
+        # foreground subagents) run awaited inside it and must NOT merge their
+        # steps into it, or they clobber it by step number. is_root lets only the
+        # root drive stream state, user-message confirm, context pill, and the
+        # turn's final bubble.
+        stream_id, parent_id, attach_step = self.websocket_manager.begin_stream()
+        is_root = parent_id is None
+
+        # lane metadata carried on every step/final event so the client can
+        # render a nested stream inline under the step that spawned it
+        lane = {"stream_id": stream_id}
+        if not is_root:
+            lane["parent_id"] = parent_id
+            lane["attach_step"] = attach_step
+
         user_message_confirmed = False
         index = self._ws_stream_index
 
@@ -431,143 +468,164 @@ Edit the config file for this, or use /config
                 if not restart_grouping:
                     return
 
-        async for event in grouped_events():
-            payload = utils.serialize_for_json(event)
+        try:
+            async for event in grouped_events():
+                payload = utils.serialize_for_json(event)
 
-            if event.get("type") == "token":
-                token = event.get("content")
-                token_type = token.get("type")
-                match token_type:
-                    case "user_message":
-                        await self.websocket_manager.set_stream_state("message_sending")
-                        try:
-                            user_msg_payload = token.copy()
-                            user_msg_payload['index'] = index
+                if event.get("type") == "token":
+                    # nested streams render purely via their tagged step events;
+                    # never forward raw tokens, drive stream state, or touch the
+                    # context pill from a nested lane
+                    if not is_root:
+                        continue
+
+                    token = event.get("content")
+                    token_type = token.get("type")
+                    match token_type:
+                        case "user_message":
+                            await self.websocket_manager.set_stream_state("message_sending")
+                            try:
+                                user_msg_payload = token.copy()
+                                user_msg_payload['index'] = index
+                                await self.websocket_manager.broadcast({
+                                    "type": "user_message_added",
+                                    "message": user_msg_payload,
+                                })
+                            except Exception as e:
+                                self.log(self.name, f"error sending user message: {core.detail_error(e)}")
+                                return
+                        case "queue_flushed":
                             await self.websocket_manager.broadcast({
-                                "type": "user_message_added",
-                                "message": user_msg_payload,
+                                "type": "queue_flushed",
+                                "messages": token.get("content") or [],
+                                "end_of_chain": bool(token.get("end_of_chain", False))
                             })
-                        except Exception as e:
-                            self.log(self.name, f"error sending user message: {core.detail_error(e)}")
-                            return
-                    case "queue_flushed":
-                        await self.websocket_manager.broadcast({
-                            "type": "queue_flushed",
-                            "messages": token.get("content") or [],
-                            "end_of_chain": bool(token.get("end_of_chain", False))
-                        })
 
-                        if token.get("end_of_chain"):
-                            restart_grouping = True
-                    case "error":
-                        # an error ends the turn: go straight back to idle
-                        await self.websocket_manager.set_stream_state("idle")
+                            if token.get("end_of_chain"):
+                                restart_grouping = True
+                        case "error":
+                            # an error ends the turn: go straight back to idle
+                            await self.websocket_manager.set_stream_state("idle")
 
-                        await self.websocket_manager.broadcast({
-                            "type": "user_message_confirmed",
-                            "index": index
-                        })
-
-                        # pass the raw token on so this case can be handled seperately
-                        await self.websocket_manager.broadcast({
-                            "type": "token",
-                            "content": token
-                        })
-
-                        # force a chat reload so that it shows up (core/channel takes care of adding it to context)
-                        await self.websocket_manager.broadcast({
-                            "type": "sync"
-                        })
-                        return
-                    case _:
-                        if not user_message_confirmed:
-                            user_message_confirmed = True
                             await self.websocket_manager.broadcast({
                                 "type": "user_message_confirmed",
                                 "index": index
                             })
-                            await self.websocket_manager.set_stream_state("message_received")
 
-                        # track stream state backend-side based on tokens
-                        push_context_size = False
-                        match token_type:
-                            case "reasoning":
-                                await self.websocket_manager.set_stream_state("thinking")
-                            case "content":
-                                await self.websocket_manager.set_stream_state("streaming")
-                            case "prompt_progress":
-                                # prompt eval between tool rounds
-                                if self.websocket_manager.stream_state != "processing_tools":
-                                    await self.websocket_manager.set_stream_state("processing")
-                            case "model_load_progress":
-                                await self.websocket_manager.set_stream_state("processing")
-                            case "tool":
-                                await self.websocket_manager.set_stream_state("processing_tools")
-                            case "tool_call_delta":
-                                await self.websocket_manager.set_stream_state("calling_tools")
-                            case "tool_calls":
-                                await self.websocket_manager.set_stream_state("calling_tools")
-                            case "token_usage":
-                                push_context_size = True
+                            # pass the raw token on so this case can be handled seperately
+                            await self.websocket_manager.broadcast({
+                                "type": "token",
+                                "content": token
+                            })
 
-                        await self.websocket_manager.broadcast({
-                            "type": "token",
-                            "content": token
-                        })
-
-                        if push_context_size:
-                            try:
-                                size = utils.serialize_for_json(await self.context.get_size())
+                            # force a chat reload so that it shows up (core/channel takes care of adding it to context)
+                            await self.websocket_manager.broadcast({
+                                "type": "sync"
+                            })
+                            return
+                        case _:
+                            if not user_message_confirmed:
+                                user_message_confirmed = True
                                 await self.websocket_manager.broadcast({
-                                    "type": "context_size",
-                                    "content": size,
+                                    "type": "user_message_confirmed",
+                                    "index": index
                                 })
-                            except Exception as e:
-                                self.log(self.name, f"error sending context size: {core.detail_error(e)}")
+                                await self.websocket_manager.set_stream_state("message_received")
 
-            elif event.get("type") == "step":
-                step = payload.get("content")
-                if step is None:
-                    continue
+                            # track stream state backend-side based on tokens
+                            push_context_size = False
+                            match token_type:
+                                case "reasoning":
+                                    await self.websocket_manager.set_stream_state("thinking")
+                                case "content":
+                                    await self.websocket_manager.set_stream_state("streaming")
+                                case "prompt_progress":
+                                    # prompt eval between tool rounds
+                                    if self.websocket_manager.stream_state != "processing_tools":
+                                        await self.websocket_manager.set_stream_state("processing")
+                                case "model_load_progress":
+                                    await self.websocket_manager.set_stream_state("processing")
+                                case "tool":
+                                    await self.websocket_manager.set_stream_state("processing_tools")
+                                case "tool_call_delta":
+                                    await self.websocket_manager.set_stream_state("calling_tools")
+                                case "tool_calls":
+                                    await self.websocket_manager.set_stream_state("calling_tools")
+                                case "token_usage":
+                                    push_context_size = True
 
-                self.websocket_manager.record_step_snapshot(step)
+                            await self.websocket_manager.broadcast({
+                                "type": "token",
+                                "content": token
+                            })
 
+                            if push_context_size:
+                                try:
+                                    size = utils.serialize_for_json(await self.context.get_size())
+                                    await self.websocket_manager.broadcast({
+                                        "type": "context_size",
+                                        "content": size,
+                                    })
+                                except Exception as e:
+                                    self.log(self.name, f"error sending context size: {core.detail_error(e)}")
+
+                elif event.get("type") == "step":
+                    step = payload.get("content")
+                    if step is None:
+                        continue
+
+                    self.websocket_manager.record_step_snapshot(stream_id, step)
+
+                    await self.websocket_manager.broadcast({
+                        "type": "turn_step",
+                        "step": step,
+                        **lane
+                    })
+
+                elif event.get("type") == "final":
+                    messages = payload.get("content") or []
+                    self.websocket_manager.record_final_snapshot(stream_id, messages)
+
+                    await self.websocket_manager.broadcast({
+                        "type": "turn_final",
+                        "messages": messages,
+                        **lane
+                    })
+
+                elif event.get("type") == "step_delta":
+                    delta = payload.get("content")
+                    if delta is None:
+                        continue
+
+                    self.websocket_manager.apply_step_delta(stream_id, delta)
+
+                    await self.websocket_manager.broadcast({
+                        "type": "turn_step_delta",
+                        "delta": delta,
+                        **lane
+                    })
+
+                elif event.get("type") == "final_delta":
+                    delta = payload.get("content")
+                    if delta is None:
+                        continue
+
+                    self.websocket_manager.apply_final_delta(stream_id, delta)
+
+                    await self.websocket_manager.broadcast({
+                        "type": "turn_final_delta",
+                        "delta": delta,
+                        **lane
+                    })
+        finally:
+            self.websocket_manager.end_stream(stream_id)
+
+            # a nested lane ending is not the end of the answer turn: tell the
+            # client to settle+collapse just this inline chain, keep the root live
+            if not is_root:
                 await self.websocket_manager.broadcast({
-                    "type": "turn_step",
-                    "step": step
-                })
-
-            elif event.get("type") == "final":
-                messages = payload.get("content") or []
-                self.websocket_manager.record_final_snapshot(messages)
-
-                await self.websocket_manager.broadcast({
-                    "type": "turn_final",
-                    "messages": messages
-                })
-
-            elif event.get("type") == "step_delta":
-                delta = payload.get("content")
-                if delta is None:
-                    continue
-
-                self.websocket_manager.apply_step_delta(delta)
-
-                await self.websocket_manager.broadcast({
-                    "type": "turn_step_delta",
-                    "delta": delta
-                })
-
-            elif event.get("type") == "final_delta":
-                delta = payload.get("content")
-                if delta is None:
-                    continue
-
-                self.websocket_manager.apply_final_delta(delta)
-
-                await self.websocket_manager.broadcast({
-                    "type": "turn_final_delta",
-                    "delta": delta
+                    "type": "turn_lane_end",
+                    "stream_id": stream_id,
                 })
 
     def on_log(self, category, message):

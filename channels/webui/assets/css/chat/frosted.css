@@ -1,0 +1,304 @@
+
+:root {
+    --frost-filter: blur(6px) saturate(1.4);
+    --frost-bg: color-mix(in srgb, var(--bg-primary, #151515) 60%, transparent);
+    --frost-bg-button: color-mix(in srgb, var(--bg-primary, #151515) 76%, transparent);
+    --frost-bg-pinned: color-mix(in srgb, var(--bg-primary, #151515) 28%, transparent);
+    --frost-bg-highlight: color-mix(in srgb, var(--bg-secondary, #1e1e24) 55%, transparent);
+}
+
+body.no-frosted {
+    --frost-filter: none;
+    --frost-bg: var(--bg-primary, #151515);
+    --frost-bg-button: var(--bg-primary, #151515);
+    --frost-bg-pinned: var(--bg-primary, #151515);
+    --frost-bg-highlight: var(--bg-secondary, #1e1e24);
+}
+
+
+
+#chat-window #input:not(.docked) .input-wrapper {
+    background: var(--frost-bg);
+    backdrop-filter: var(--frost-filter);
+    -webkit-backdrop-filter: var(--frost-filter);
+}
+
+#chat-window #input:not(.docked) .upload-queue {
+    background: var(--frost-bg);
+    backdrop-filter: var(--frost-filter);
+    -webkit-backdrop-filter: var(--frost-filter);
+}
+
+#chat-window #input .autocomplete-dropdown {
+    background: var(--frost-bg);
+    backdrop-filter: var(--frost-filter);
+    -webkit-backdrop-filter: var(--frost-filter);
+}
+
+
+#scroll-to-bottom {
+    background: var(--frost-bg-button);
+    backdrop-filter: var(--frost-filter);
+    -webkit-backdrop-filter: var(--frost-filter);
+}
+
+#messages .turn.prompt-pinned:not(:has(.editing)) > .message-wrapper.user > .message.user {
+    background: none;
+    backdrop-filter: var(--frost-filter);
+    -webkit-backdrop-filter: var(--frost-filter);
+}
+
+body.no-frosted #messages.chat-bubbles.chat-bubbles .turn.prompt-pinned:not(:has(.editing)) > .message-wrapper.user > .message.user {
+    background: var(--bg-primary, #151515);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+body:not(.no-frosted) #messages.chat-bubbles.chat-bubbles .turn.prompt-pinned:not(:has(.editing)) > .message-wrapper.user > .message.user {
+    background: none;
+}
+
+
+body:not(.no-frosted) header {
+    top: 4px;
+    min-width: 200px;
+    width: fit-content;
+    margin: 0 auto;
+    padding: 7px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--bg-primary, #151515) 45%, transparent);
+    backdrop-filter: blur(10px) saturate(1.25);
+    -webkit-backdrop-filter: blur(10px) saturate(1.25);
+    box-shadow: var(--frost-drop-lg);
+}
+
+
+body:not(.no-frosted) #sidebar .sidebar-panel :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):not(.term-capture) {
+    background-color: color-mix(in srgb, var(--bg-primary, #151515) 35%, transparent);
+    border-color: transparent;
+    backdrop-filter: saturate(1.35);
+    -webkit-backdrop-filter: saturate(1.35);
+}
+
+body:not(.no-frosted) #sidebar .sidebar-panel :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):not(.term-capture):focus {
+    background-color: var(--frost-bg-highlight);
+}
+
+body:not(.no-frosted) #sidebar #chat-list .search .forge-field {
+    background-color: color-mix(in srgb, var(--bg-primary, #151515) 35%, transparent);
+    backdrop-filter: saturate(1.35);
+    -webkit-backdrop-filter: saturate(1.35);
+}
+
+body:not(.no-frosted) #sidebar .sidebar-panel .category-trigger {
+    background-color: color-mix(in srgb, var(--bg-primary, #151515) 35%, transparent);
+    border-color: transparent;
+    backdrop-filter: saturate(1.35);
+    -webkit-backdrop-filter: saturate(1.35);
+}
+
+
+body:not(.no-frosted) {
+    --src-bg-primary: var(--bg-primary);
+    --src-bg-secondary: var(--bg-secondary);
+    --src-bg-tertiary: var(--bg-tertiary);
+}
+
+body:not(.no-frosted) :is(.modal, .confirm-modal, .cmd-palette, .global-search-modal-content) {
+    background: var(--frost-bg);
+    backdrop-filter: var(--frost-filter);
+    -webkit-backdrop-filter: var(--frost-filter);
+
+    --bg-primary: color-mix(in srgb, var(--src-bg-primary) 72%, transparent);
+    --bg-secondary: color-mix(in srgb, var(--src-bg-secondary) 55%, transparent);
+    --bg-tertiary: color-mix(in srgb, var(--src-bg-tertiary) 72%, transparent);
+    --bg-input: color-mix(in srgb, var(--src-bg-primary) 72%, transparent);
+}
+
+body:not(.no-frosted) .cmd-palette-overlay {
+    backdrop-filter: blur(8px) saturate(140%);
+    -webkit-backdrop-filter: blur(8px) saturate(140%);
+}
+
+
+body:not(.no-frosted) .category-menu,
+body:not(.no-frosted) .filter-menu,
+body:not(.no-frosted) .chat-action-menu,
+body:not(.no-frosted) .tag-popup,
+body:not(.no-frosted) #sidebar .coder-menu {
+    background: var(--frost-bg);
+    backdrop-filter: var(--frost-filter);
+    -webkit-backdrop-filter: var(--frost-filter);
+}
+
+
+body:not(.no-frosted) {
+    --frost-shadow: rgba(0, 0, 0, 0.35);
+    --frost-drop-sm: 0 2px 8px -2px var(--frost-shadow);
+    --frost-drop: 0 6px 16px -3px var(--frost-shadow);
+    --frost-drop-lg: 0 12px 30px -6px var(--frost-shadow);
+}
+
+
+body:where(:not(.no-frosted)) #sidebar:not(.collapsed) {
+    border-right-color: transparent;
+    box-shadow: var(--frost-drop-lg);
+}
+
+body:where(:not(.no-frosted)) #chat-list .chats .item.active,
+body:where(:not(.no-frosted)) #chat-list .chats .item.active:hover {
+    border-color: transparent;
+    box-shadow: var(--frost-drop-sm);
+}
+
+body:where(:not(.no-frosted)) .filter-menu .fm-switch,
+body:where(:not(.no-frosted)) .filter-menu .fm-chip,
+body:where(:not(.no-frosted)) .forge-row .forge-kbd {
+    border-color: transparent;
+    box-shadow: var(--frost-drop-sm);
+}
+
+body:where(:not(.no-frosted)) :is(.category-menu, .filter-menu, .chat-action-menu, .tag-popup) {
+    border-color: transparent;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25), var(--frost-drop);
+}
+
+
+body:where(:not(.no-frosted)) header .right .stream-state,
+body:where(:not(.no-frosted)) header .btn,
+body:where(:not(.no-frosted)) header .menu-btn {
+    border-color: transparent;
+    box-shadow: var(--frost-drop-sm);
+}
+
+
+body:where(:not(.no-frosted)) #chat-window #input:not(.docked) {
+    --ac-shadow: 0 6px 20px rgba(0, 0, 0, 0.25), var(--frost-drop);
+}
+
+body:where(:not(.no-frosted)) #chat-window #input .input-wrapper,
+body:where(:not(.no-frosted)) .upload-queue {
+    border-color: transparent;
+}
+
+body:where(:not(.no-frosted)) #chat-window #input.docked .input-wrapper {
+    box-shadow: 0 -6px 16px var(--frost-shadow);
+}
+
+body:not(.no-frosted) #chat-window #input.docked {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 40;
+    background-color: transparent;
+}
+
+body:not(.no-frosted) #chat-window #input.docked::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-color: color-mix(in srgb, var(--bg-primary) 45%, transparent);
+    backdrop-filter: blur(10px) saturate(1.25);
+    -webkit-backdrop-filter: blur(10px) saturate(1.25);
+}
+
+body:not(.no-frosted) #chat-window:has(#input.docked) > #messages {
+    padding-bottom: calc(var(--floating-input-height) + 12px);
+}
+
+body.token-bar-hidden:not(.no-frosted) #chat-window #input {
+    border-top-color: transparent;
+}
+
+body:where(:not(.no-frosted)) #chat-window #input .autocomplete-dropdown {
+    border-color: transparent;
+    box-shadow:
+        0 -8px 20px -10px rgba(0, 0, 0, 0.35),
+        0 -5px 16px -10px var(--frost-shadow);
+}
+
+body:where(:not(.no-frosted)) #scroll-to-bottom {
+    border-color: transparent;
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18), var(--frost-drop);
+}
+
+
+body:where(:not(.no-frosted)) :is(.modal, .confirm-modal, .cmd-palette) {
+    border-color: transparent;
+    box-shadow: var(--shadow-strong), var(--frost-drop-lg);
+}
+
+body:where(:not(.no-frosted)) .global-search-modal-content {
+    box-shadow: var(--shadow-strong), var(--frost-drop-lg);
+}
+
+body:where(:not(.no-frosted)) .settings-modal .close-prompt .prompt-box {
+    border-color: transparent;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4), var(--frost-drop-lg);
+}
+
+body:where(:not(.no-frosted)) .modal .close,
+body:where(:not(.no-frosted)) .confirm-modal .btn,
+body:where(:not(.no-frosted)) .actions button,
+body:where(:not(.no-frosted)) .settings-modal .settings-footer .footer-btn,
+body:where(:not(.no-frosted)) .settings-modal .back-btn,
+body:where(:not(.no-frosted)) .settings-modal .model-refresh-btn,
+body:where(:not(.no-frosted)) .settings-modal .mobile-category-list .btn,
+body:where(:not(.no-frosted)) .settings-modal .close-prompt .prompt-box .prompt-buttons .prompt-btn,
+body:where(:not(.no-frosted)) .global-search-close {
+    border-color: transparent;
+    box-shadow: var(--frost-drop-sm);
+}
+
+body:where(:not(.no-frosted)) .modal .unified-card,
+body:where(:not(.no-frosted)) .modal .array-field,
+body:where(:not(.no-frosted)) .settings-modal .group,
+body:where(:not(.no-frosted)) .settings-modal .theme-section,
+body:where(:not(.no-frosted)) .module-library .library-item,
+body:where(:not(.no-frosted)) .library-audit-modal {
+    border-color: transparent;
+    box-shadow: var(--frost-drop);
+}
+
+body:where(:not(.no-frosted)) .cmd-kbd,
+body:where(:not(.no-frosted)) .cmd-footer kbd,
+body:where(:not(.no-frosted)) .module-library .library-btn,
+body:where(:not(.no-frosted)) .module-library .library-btn.primary,
+body:where(:not(.no-frosted)) .library-audit-modal .library-btn,
+body:where(:not(.no-frosted)) .module-library .library-message.info {
+    border-color: transparent;
+    box-shadow: var(--frost-drop-sm);
+}
+
+body:where(:not(.no-frosted)) .settings-modal .body .sidebar .nav .item.active {
+    box-shadow: var(--frost-drop-sm);
+}
+
+
+
+body:where(:not(.no-frosted)) .message-wrapper .message.user:not(.pending) {
+    background: none;
+    border-color: transparent;
+    box-shadow: var(--frost-drop);
+}
+
+body:where(:not(.no-frosted)) .message-wrapper .message.user:not(.pending)::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.18)), var(--bg-message-user, var(--bg-secondary));
+    opacity: 0.82;
+}
+
+body:where(:not(.no-frosted)) #messages .turn.prompt-pinned:not(:has(.editing)) > .message-wrapper.user > .message.user::before {
+    opacity: 0.6;
+}
+
+body:where(:not(.no-frosted)) #messages.chat-bubbles .message.assistant {
+    border-color: transparent;
+    box-shadow: var(--frost-drop);
+}

@@ -14,6 +14,16 @@ class Messages:
         self.path = os.path.join(self.chat.path, "history", self.chat.get("id"))
         self.data = core.storage.StorageList(self.path, "json")
 
+        # whether to use indentation in the json or not (saves disk space)
+        self.data.pretty = False
+
+        # bumped on every mutation of the history, for use with caching
+        self.revision = 0
+
+        # lowest message index touched by an edit/delete since the last
+        # grouping; None means every change since then was a pure append
+        self.mutated_below = None
+
         # for index in range(len(self.data) - 1, -1, -1):
         #     chat = self.data[index]
         #     messages = chat.get("messages", [])
@@ -30,11 +40,18 @@ class Messages:
         #             if key not in chat.keys():
         #                 self.data[index][key] = default_value
 
+    def note_mutation_at(self, index: int):
+        """forces the turn group cache to refresh from (index) onward"""
+        if self.mutated_below is None or index < self.mutated_below:
+            self.mutated_below = index
+
     async def save(self):
         """saves data and updates the chat's timestamp"""
 
         await self.chat.update_timestamp()
-        return self.data.save()
+        # history dump on a worker thread: a big chat's serialization must
+        # never block the event loop (streams included)
+        return await self.data.save_async()
 
     async def get(self, index = None):
         """get message history of current chat"""
@@ -48,7 +65,7 @@ class Messages:
         # if no index is specified, just return the entire message history
         return self.data
 
-    async def add(self, message: dict, cmd=False, ghost = False):
+    async def add(self, message: dict, cmd=False, ghost = False, hide = False):
         """add message to current chat"""
         # make a copy so we don't modify the original reference
         new_message = message.copy()
@@ -71,6 +88,10 @@ class Messages:
         # ghost messages are invisible to the AI
         if ghost:
             new_message["_metadata"]["ghost"] = True
+
+        # use the hide flag to hide messages from the UI. needs to be implemented by a channel, most included channels support it
+        if hide:
+            new_message["_metadata"]["hide"] = True
 
         if cmd:
             # if the message is a command (or command response), mark it as such
@@ -98,6 +119,9 @@ class Messages:
 
         self.data.append(new_message)
 
+        # -- AI GENERATED CODE (Qwen3.8-Flash-Next-Gufo) :: (2026-11-24) harness:openlumara
+        self.revision += 1
+
         index = len(self.data) - 1
         await self.save()
         return True
@@ -108,11 +132,17 @@ class Messages:
             return False
 
         self.data[index] = message
+        self.revision += 1
+
+        self.note_mutation_at(index)
         await self.save()
 
     async def delete(self, index: int):
         """delete message from current chat"""
+        self.note_mutation_at(index)
+
         self.data.pop(index)
+        self.revision += 1
         index = len(self.data) - 1
         await self.save()
 
@@ -128,12 +158,18 @@ class Messages:
         # return all messages up to (but not including) the target message
         new_messages = self.data[:index]
 
+        self.note_mutation_at(index)
+
         self.data.load(new_messages)
+        self.revision += 1
         await self.save()
         return True
 
     async def clear(self):
+        self.note_mutation_at(0)
+
         self.data.clear()
+        self.revision += 1
         return True
 
     async def get_last_message_with_role(self, role: str, cutoff_index: int = None):

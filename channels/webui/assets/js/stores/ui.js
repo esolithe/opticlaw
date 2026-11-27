@@ -1,6 +1,9 @@
-const _turnHeights = new WeakMap();
-
 const _interruptBound = new WeakSet();
+
+// support phones and portrait-view on tablets
+window.isMobileViewport = () =>
+    window.innerWidth <= 768 ||
+    (window.matchMedia('(orientation: portrait)').matches && window.innerWidth <= 1024);
 
 // pure JS lerp pump knobs; see directives/autoscroll.js for the full story
 window.AUTOSCROLL_DAMP ??= 0.1;
@@ -13,7 +16,17 @@ UI_STORE = {
     notice: null,
 
     shouldScroll: true,
+    showScrollButton: false,
     scrollToTurnIndex: null,
+
+    toastMsg: null,
+    _toastTimer: null,
+
+    toast(msg, ms = 2000) {
+        this.toastMsg = msg;
+        clearTimeout(this._toastTimer);
+        this._toastTimer = setTimeout(() => { this.toastMsg = null; }, ms);
+    },
 
     _suppressScroll: false,
     _pumpRaf: null,
@@ -23,6 +36,8 @@ UI_STORE = {
     _updateShouldScroll(el) {
         const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
         this.shouldScroll = distFromBottom < this.scrollThreshold;
+
+        this.showScrollButton = distFromBottom > Math.max(el.clientHeight * 0.75, 400);
     },
 
     _stopPump() {
@@ -41,12 +56,14 @@ UI_STORE = {
 
         const bottom = el.scrollHeight - el.clientHeight;
         const remaining = bottom - el.scrollTop;
+
         if (remaining <= 1) {
             el.scrollTo({ top: bottom, behavior: 'instant' });
             this._stopPump();
             this._updateShouldScroll(el);
             return false;
         }
+
         el.scrollTo({ top: el.scrollTop + remaining * this._lerpDamp(dt), behavior: 'instant' });
         return true;
     },
@@ -93,133 +110,13 @@ UI_STORE = {
 
         this._suppressScroll = true;
         this._pumpEl = el;
+
         if (this._pumpRaf === null) {
             // seed with the current time so the very first hop sees a real
             // frame-sized dt instead of "time since page load"
             this._pumpLast = performance.now();
             this._pumpRaf = requestAnimationFrame((t) => this._pumpStep(t));
         }
-    },
-
-    captureTurnHeight(turn, el) {
-        _turnHeights.set(turn, el.offsetHeight);
-    },
-
-    turnPlaceholderHeight(turn) {
-        const cached = _turnHeights.get(turn);
-        if (cached) return cached;
-
-        const chars = (turn.messages || []).reduce(
-            (n, m) => n + (m && typeof m.content === 'string' ? m.content.length : 200), 0
-        ) + (turn.steps || []).reduce(
-            (n, s) => n + (s && s.reasoning_content ? s.reasoning_content.length : 0)
-                + (s && s.content ? s.content.length : 0), 0
-        ) + (turn.final_messages || []).reduce(
-            (n, m) => n + (m && m.content ? m.content.length : 100), 0
-        );
-        return Math.min(400, Math.max(40, Math.round(chars / 6)));
-    },
-
-    turnMounted: {},
-    mountMargin: 800,      // px: mount turns approaching the viewport
-    unmountMargin: 2500,   // px: recycle mounted dom that drifted far outside
-    _mountRaf: null,
-
-    isTurnMounted(turnIndex) {
-        if (this.turnMounted[turnIndex]) return true;
-        const turn = Alpine.store('chat').turnHistory?.[turnIndex];
-        return Boolean(turn && turn.live === true);
-    },
-
-    resetTurnMounts() {
-        this.turnMounted = {};
-    },
-
-    prepareBottomWindow() {
-        const container = document.getElementById('messages');
-        const turns = Alpine.store('chat').turnHistory;
-        if (!container || !turns || turns.length === 0) return;
-
-        const budget = Math.max(container.clientHeight * 2, 600);
-        let total = 0;
-        for (let i = turns.length - 1; i >= 0; i--) {
-            this.turnMounted[i] = true;
-            total += this.turnPlaceholderHeight(turns[i]);
-            if (total >= budget) break;
-        }
-    },
-
-    /*
-     * called after every turnHistory mutation: prune mount entries for
-     * turns that no longer exist, keep the newest turns mounted (a fresh
-     * message must never flash in as a placeholder), schedule a pass.
-     */
-    syncMountWindows() {
-        const turns = Alpine.store('chat').turnHistory;
-        const n = (turns || []).length;
-
-        for (const k of Object.keys(this.turnMounted)) {
-            if (Number(k) >= n) delete this.turnMounted[k];
-        }
-        for (let i = Math.max(0, n - 2); i < n; i++) this.turnMounted[i] = true;
-
-        this.updateMounts();
-    },
-
-    updateMounts() {
-        if (this._mountRaf !== null) return;
-        this._mountRaf = requestAnimationFrame(() => {
-            this._mountRaf = null;
-            this._mountPass();
-        });
-    },
-
-    _mountPass() {
-        const container = document.getElementById('messages');
-        if (!container) return;
-        const turns = Alpine.store('chat').turnHistory;
-        if (!turns || turns.length === 0) return;
-
-        const cRect = container.getBoundingClientRect();
-        const mountTop = cRect.top - this.mountMargin;
-        const mountBottom = cRect.bottom + this.mountMargin;
-        const farTop = cRect.top - this.unmountMargin;
-        const farBottom = cRect.bottom + this.unmountMargin;
-
-        const mounts = [];
-
-        container.querySelectorAll('[data-turn-index]').forEach(el => {
-            const i = Number(el.dataset.turnIndex);
-            const turn = turns[i];
-            if (!turn) return;
-
-            const r = el.getBoundingClientRect();
-            if (this.turnMounted[i]) {
-                if (r.bottom < farTop || r.top > farBottom) {
-                    this.captureTurnHeight(turn, el);
-                    delete this.turnMounted[i];
-                }
-            } else if (r.bottom > mountTop && r.top < mountBottom) {
-                mounts.push({ i, above: r.bottom <= cRect.top, h: el.offsetHeight });
-            }
-        });
-
-        if (mounts.length === 0) return;
-
-        (async () => {
-            for (const m of mounts) this.turnMounted[m.i] = true;
-
-            await Alpine.nextTick();
-
-            let shift = 0;
-            for (const m of mounts) {
-                const el = container.querySelector(`[data-turn-index="${m.i}"]`);
-                if (el && m.above) shift += el.offsetHeight - m.h;
-            }
-            if (shift) container.scrollTo({ top: container.scrollTop + shift, behavior: 'instant' });
-
-            this.updateMounts();
-        })();
     },
 
     windowWidth: window.innerWidth,
@@ -229,30 +126,178 @@ UI_STORE = {
 
     sidebarCollapsed: false,
 
+    sidebarWidth: parseInt(localStorage.getItem('sidebarWidth')) || 288,
+    sidebarResizing: false,
+
+    startSidebarResize(e) {
+        if (this._sidebarDrag) {
+            e.preventDefault();
+            return;
+        }
+
+        e.preventDefault();
+        this.sidebarResizing = true;
+
+        const startX = e.clientX;
+        const startWidth = this.sidebarWidth;
+        const pointerId = e.pointerId;
+        const target = e.currentTarget || e.target;
+
+        try {
+            target.setPointerCapture(pointerId);
+        } catch (err) {}
+
+        const onMove = (ev) => {
+            if (ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+            this.sidebarWidth = Math.min(560, Math.max(220, startWidth + ev.clientX - startX));
+        };
+
+        let ended = false;
+        const onEnd = (ev) => {
+            if (ev && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+            if (ended) return;
+
+            ended = true;
+            this.sidebarResizing = false;
+            this._sidebarDrag = null;
+            localStorage.setItem('sidebarWidth', String(this.sidebarWidth));
+
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onEnd);
+            window.removeEventListener('pointercancel', onEnd);
+            window.removeEventListener('blur', onEnd);
+            if (target) target.removeEventListener('lostpointercapture', onEnd);
+
+            try {
+                if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+            } catch (err) {}
+        };
+
+        this._sidebarDrag = { pointerId, cleanup: onEnd };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onEnd);
+        window.addEventListener('pointercancel', onEnd);
+        window.addEventListener('blur', onEnd);
+        if (target) target.addEventListener('lostpointercapture', onEnd);
+    },
+
+    resetSidebarWidth() {
+        if (this._sidebarDrag) this._sidebarDrag.cleanup();
+        this.sidebarWidth = 288;
+        localStorage.setItem('sidebarWidth', '288');
+    },
+
     expandReasoning: true,
+    _floatingInputObserver: null,
+
+    observeFloatingInput() {
+        const input = document.getElementById('input');
+        if (!input) return;
+
+        let lastHeight = -1;
+        let first = true;
+
+        const update = () => {
+            const height = input.offsetHeight;
+            if (height === lastHeight) return;
+
+            lastHeight = height;
+            document.documentElement.style.setProperty('--floating-input-height', `${height}px`);
+
+            if (!first && this.shouldScroll) {
+                this.forceScrollToBottom('messages');
+            }
+
+            first = false;
+        };
+
+        update();
+
+        if (!this._floatingInputObserver) {
+            this._floatingInputObserver = new ResizeObserver(update);
+        }
+
+        this._floatingInputObserver.observe(input);
+    },
+
+    applySidebarViewport() {
+        if (this.isMobile) { this.showSidebar = false; return; }
+
+        this.showSidebar = localStorage.getItem('showSidebar') !== 'false';
+    },
 
     async init() {
         // check if this is a phone
         this.windowWidth = window.innerWidth;
-        this.isMobile = window.innerWidth <= 768;
+        this.isMobile = window.isMobileViewport();
 
-        // hide sidebar on mobile (in favor of a hamburger button)
-        this.showSidebar = !this.isMobile;
+        this.applySidebarViewport();
 
         // restore the collapsed-sidebar preference (default: expanded)
         this.sidebarCollapsed = localStorage.getItem("sidebarCollapsed") === 'true';
 
         this.expandReasoning = localStorage.getItem("expandReasoning") !== 'false';
 
-        // a resize moves the mount window: re-evaluate lazily-mounted turns
-        window.addEventListener('resize', () => this.updateMounts());
+        this.observeFloatingInput();
+    },
+
+    sidebarTab: localStorage.getItem('sidebarTab') || '',
+
+    setSidebarCollapsed(collapsed) {
+        this.sidebarCollapsed = Boolean(collapsed);
+        localStorage.setItem('sidebarCollapsed', String(this.sidebarCollapsed));
+    },
+
+    sidebarTabs() {
+        return [...document.querySelectorAll('.sidebar-tab-list .sidebar-tab[data-tab]')]
+            .map(b => b.dataset.tab);
+    },
+
+    setSidebarTab(tab) {
+        if (this.sidebarTab !== tab) {
+            this.sidebarTab = tab;
+            localStorage.setItem('sidebarTab', tab);
+        }
+
+        if (this.sidebarCollapsed) this.setSidebarCollapsed(false);
+    },
+
+    saveSidebarVisibility() {
+        if (!this.isMobile) localStorage.setItem('showSidebar', String(this.showSidebar));
+    },
+
+    showSidebarPanel() {
+        if (this.showSidebar) return;
+
+        this.showSidebar = true;
+        this.saveSidebarVisibility();
+    },
+
+    cycleSidebarTab(direction) {
+        const tabs = this.sidebarTabs();
+        if (tabs.length < 2) { this.toast('No sidebar tabs to cycle through'); return; }
+
+        this.showSidebarPanel();
+
+        const idx = tabs.indexOf(this.sidebarTab);
+        if (idx === -1) {
+            this.setSidebarTab(direction < 0 ? tabs[tabs.length - 1] : tabs[0]);
+            return;
+        }
+
+        this.setSidebarTab(tabs[(idx + direction + tabs.length) % tabs.length]);
     },
 
     async toggleSidebar() {
+        if (this._sidebarDrag) this._sidebarDrag.cleanup();
         this.showSidebar = !this.showSidebar;
+        this.saveSidebarVisibility();
     },
 
-    async openModal(name) {
+    settingsCategory: null,
+
+    async openModal(name, category = null) {
         if (this.currentModal === 'settings' && name !== 'settings') {
             const settings = Alpine.store('settings');
             if (settings.hasChanges &&
@@ -261,6 +306,7 @@ UI_STORE = {
             }
         }
 
+        this.settingsCategory = (name === 'settings') ? category : null;
         this.currentModal = name;
 
         /*
@@ -287,19 +333,22 @@ UI_STORE = {
         const el = document.getElementById(containerId);
         if (!el) return;
 
-        this.updateMounts();
-
         if (this._suppressScroll) return;
 
         this._updateShouldScroll(el);
+
+        Alpine.store('chat').schedulePromptPinRecompute();
     },
 
     async _jumpToBottom(el) {
         this._stopPump();
 
+        // land on the bottom immediately, then keep chasing it for as long
+        // as the content above keeps growing (markdown/code finishing render)
+        el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+
         let lastHeight = -1;
         for (let i = 0; i < 24; i++) {
-            this.updateMounts();
             await Alpine.nextTick();
             el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
             await new Promise(resolve => requestAnimationFrame(resolve));
@@ -333,6 +382,7 @@ UI_STORE = {
         if (!el) return;
 
         this.shouldScroll = true;
+        this.showScrollButton = false;
 
         await this._jumpToBottom(el);
     },
@@ -347,7 +397,6 @@ UI_STORE = {
 
         let lastTop = -1;
         for (let i = 0; i < 24; i++) {
-            this.updateMounts();
             await Alpine.nextTick();
 
             const el = document.querySelector(`[data-turn-index="${turnIndex}"]`);
@@ -356,8 +405,6 @@ UI_STORE = {
             const containerRect = container.getBoundingClientRect();
             const elementRect = el.getBoundingClientRect();
             const offset = elementRect.top - containerRect.top - (containerRect.height / 2) + (elementRect.height / 2);
-            // instant jump: smooth would sweep the lazy-mount zone through
-            // every turn between here and the target
             container.scrollTo({ top: container.scrollTop + offset, behavior: 'instant' });
 
             await new Promise(resolve => requestAnimationFrame(resolve));

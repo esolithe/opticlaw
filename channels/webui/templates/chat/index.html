@@ -1,8 +1,4 @@
 <!-- chat header -->
-{% if config.get('enable_chat_header') %}
-    {% include 'chat/header.html' %}
-{% endif %}
-
 {{ extension_slot("below_header") }}
 
 <template x-if="$store.ui.notice">
@@ -10,7 +6,7 @@
 </template>
 
 <!-- the main message view -->
-<div id="messages" x-ref="messages" x-cloak
+<div id="messages" class="{{ 'chat-bubbles' if config.get('message_style') == 'chat' }}" x-ref="messages" x-cloak
     @scroll.throttle.100ms="$store.ui.onScroll()"
 >
     <!--
@@ -38,16 +34,30 @@
 
     {{ extension_slot("above_chat_history") }}
 
-    <!-- historical turns -->
-    <template x-for="(turn, turnIndex) in $store.chat.turnHistory" :key="turnIndex">
-        <div class="fullwidth turn" :data-turn-index="turnIndex">
+    <!--
+        only a window of the chat is loaded (see $store.chat.turnStart).
+    -->
+    <div class="older-turns" x-show="$store.chat.hasMoreOlder" x-cloak
+         x-intersect:enter.parent.margin.600px.0px.0px.0px="$store.chat.loadOlderTurnsFromIntersect()"
+         x-intersect:leave.parent="$store.chat.olderTurnsLeftIntersect()"
+         @click="$store.chat.loadOlderTurns()">
+        <span class="older-spinner" x-show="$store.chat.loadingOlder"></span>
+        <span x-text="$store.chat.loadingOlder ? 'Loading older messages..' : 'Older messages'"></span>
+    </div>
 
-            <template x-if="!$store.ui.isTurnMounted(turnIndex)">
-                <div class="turn-lazy" :style="`min-height: ${$store.ui.turnPlaceholderHeight(turn)}px`"></div>
+    <!-- historical turns -->
+    <template x-for="(turn, idx) in $store.chat.turnHistory" :key="$store.chat.turnStart + idx">
+        <div class="turn-block" x-data="{ get turnIndex() { return $store.chat.turnStart + idx } }">
+            <template x-if="turn.role === 'user'">
+                <div class="pin-marker" x-prompt-marker="$store.chat.updatePromptPin(turnIndex, intersecting, $el)"></div>
             </template>
 
-            <template x-if="$store.ui.isTurnMounted(turnIndex)">
-                <div>
+            <div class="fullwidth turn" :data-turn-index="turnIndex"
+                 x-intersect:leave="$store.chat.scheduleUnloadCheck()"
+                 x-intersect:enter="$store.chat.scheduleUnloadCheck()"
+                 :class="{ 'prompt-pinned': $store.chat.pinnedTurnIndex === turnIndex }"
+                 :style="($store.chat.pinnedTurnIndex === turnIndex || $store.chat.releasingTurnIndex === turnIndex) ? 'min-height: ' + $store.chat.pinnedPromptHeight + 'px' : ''">
+
             <!-- user turn (always one message) -->
             <template x-if="turn.role === 'user'">
                 <div class="message-wrapper user" x-data="{ get message() { return turn.messages[0] } }">
@@ -62,69 +72,81 @@
 
             <template x-if="turn.live === true">
                 <div class="message-wrapper assistant">
-                    <div class="message assistant">
-                        <!-- streaming chain wrapper -->
-                        <template x-if="(turn.steps ?? []).length > 0">
-                            <!-- "Processing.." header -->
-                            <div class="agent-chain" :class="{ 'is-streaming': processing }" x-data="{
-                                     // initial collapse state follows the Appearance
-                                     // setting (read fresh at mount, so it applies
-                                     // starting from the next turn)
-                                     // reasoning display disabled: locked collapsed
-                                     {% if config.get('enable_chain_expansion') %}
-                                     collapsed: localStorage.getItem('collapseChainDefault') === 'true',
-                                     {% else %}
-                                     collapsed: true,
-                                     {% endif %}
-                                     get processing() { return $store.stream.state !== 'idle' },
-                                     get lastLabel() {
-                                         const finals = turn.final_messages ?? [];
-                                         const steps = turn.steps ?? [];
-                                         const lastItem = finals[finals.length - 1] ?? steps[steps.length - 1];
-                                         const label = lastItem?.label ?? '';
-                                         // show 'Thinking..' when still thinking, 'Thoughts' when done
-                                         return $store.stream.state === 'idle' ? label.replace('Thinking..', 'Thoughts') : label;
-                                     }
-                                 }">
-                                <!-- reasoning display disabled: locked collapsed, no
-                                     chevron and clicking does nothing -->
-                                {% if not config.get('enable_chain_expansion') %}
-                                <div class="agent-chain-header locked">
-                                {% else %}
-                                <div class="agent-chain-header" @click="collapsed = !collapsed">
-                                {% endif %}
-                                    {% include 'svg/gear.svg' %}
-                                    <span class="label" x-text="processing ? 'Processing..' : 'Process'"></span>
-                                    <span class="activity" x-show="collapsed && lastLabel" x-text="'(' + lastLabel + ')'"></span>
+                    <div class="message assistant"
+                         x-height-ratchet="$store.stream.state !== 'idle'"
+                         x-data="{
+                             {% if config.get('enable_chain_expansion') %}
+                             collapsed: localStorage.getItem('collapseChainDefault') === 'true',
+                             {% else %}
+                             collapsed: true,
+                             {% endif %}
+                             get processing() { return $store.stream.state !== 'idle' },
+                             get hasChain() {
+                                 return (turn.steps ?? []).length > 0
+                                     || Object.values($store.stream.nestedChains).some(c => c.parent_id === turn.stream_id);
+                             },
+                             get lastLabel() {
+                                 const finals = turn.final_messages ?? [];
+                                 const steps = turn.steps ?? [];
+                                 const lastItem = finals[finals.length - 1] ?? steps[steps.length - 1];
+                                 const label = lastItem?.label ?? '';
+                                 return $store.stream.state === 'idle' ? label.replace('Thinking..', 'Thoughts') : label;
+                             }
+                         }">
+                        <div class="live-turn-shell">
+                            <template x-if="hasChain">
+                                <div class="agent-chain" :class="{ 'is-streaming': processing }">
+                                    {% if not config.get('enable_chain_expansion') %}
+                                    <div class="agent-chain-header locked">
+                                    {% else %}
+                                    <div class="agent-chain-header" @click="collapsed = !collapsed">
+                                    {% endif %}
+                                        {% include 'svg/gear.svg' %}
+                                        <span class="label" x-text="processing ? 'Processing..' : 'Process'"></span>
+                                        <span class="activity" x-show="collapsed && lastLabel" x-text="'(' + lastLabel + ')'"></span>
+                                    </div>
+                                    <template x-if="!collapsed">
+                                        <div class="agent-chain-body">
+                                            {# nested chains spawned before the first step (e.g. compaction while processing the user message) #}
+                                            {% with nest_depth = 1, attach_expr = "0" %}
+                                                {% include 'chat/turns/nested_chain.html' %}
+                                            {% endwith %}
+
+                                            <template x-for="(step, stepIndex) in turn.steps" :key="stepIndex">
+                                                <div class="chain-station">
+                                                    <div class="chain-rail"><div class="chain-dot"></div></div>
+                                                    <div class="chain-content">
+                                                        {% set combined_stream = True %}
+                                                        {% include 'chat/combined_block.html' %}
+                                                        {# nested agentchains (compaction / subagent) inline under the step that spawned them #}
+                                                        {% with nest_depth = 1 %}
+                                                            {% include 'chat/turns/nested_chain.html' %}
+                                                        {% endwith %}
+                                                    </div>
+                                                </div>
+                                            </template>
+                                            <template x-if="$store.stream.state === 'processing_tools'">
+                                                <div class="chain-station">
+                                                    <div class="chain-rail"><div class="chain-dot"></div></div>
+                                                    <div class="chain-content">
+                                                        {% set pp_variant = 'tool' %}
+                                                        {% include 'chat/prompt_processing.html' %}
+                                                    </div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </template>
                                 </div>
-                                <template x-if="!collapsed">
-                                    <div class="agent-chain-body">
-                                        <template x-for="(step, stepIndex) in turn.steps" :key="stepIndex">
-                                            <div class="chain-station">
-                                                <div class="chain-rail"><div class="chain-dot"></div></div>
-                                                <div class="chain-content">
-                                                    {% set combined_stream = True %}
-                                                    {% include 'chat/combined_block.html' %}
-                                                </div>
-                                            </div>
-                                        </template>
-                                        <template x-if="$store.stream.state === 'processing_tools'">
-                                            <div class="chain-station">
-                                                <div class="chain-rail"><div class="chain-dot"></div></div>
-                                                <div class="chain-content">
-                                                    {% set pp_variant = 'tool' %}
-                                                    {% include 'chat/prompt_processing.html' %}
-                                                </div>
-                                            </div>
-                                        </template>
+                            </template>
+
+                            <template x-for="(message, messageIndex) in (turn.final_messages ?? [])" :key="'final-'+messageIndex">
+                                <template x-if="!message._metadata?.hide">
+                                    <div class="live-answer">
+                                        {% include 'chat/turns/assistant_stream.html' %}
                                     </div>
                                 </template>
-                            </div>
-                        </template>
-
-                        <template x-for="(message, messageIndex) in (turn.final_messages ?? [])" :key="'final-'+messageIndex">
-                            {% include 'chat/turns/assistant_stream.html' %}
-                        </template>
+                            </template>
+                        </div>
                     </div>
                 </div>
             </template>
@@ -194,18 +216,18 @@
                         </template>
 
                         <template x-for="(message, messageIndex) in turn.final_messages ?? []" :key="'final-'+messageIndex">
-                            {% include 'chat/turns/assistant_history.html' %}
+                            <template x-if="!message._metadata?.hide">
+                                {% include 'chat/turns/assistant_history.html' %}
+                            </template>
                         </template>
+                    </div>
 
-                        <div x-data="{ get targetIndex() { return turn.last_message_index } }" class="fullwidth">
-                            {% include 'chat/message_buttons.html' %}
-                        </div>
+                    <div x-data="{ get targetIndex() { return turn.last_message_index } }" class="fullwidth">
+                        {% include 'chat/message_buttons.html' %}
                     </div>
                 </div>
             </template>
-                </div>
-            </template>
-            <!-- /lazy-mount wrappers -->
+            </div>
         </div>
     </template>
 
@@ -229,15 +251,23 @@
     {{ extension_slot("below_chat_history") }}
 </div>
 
+<button id="scroll-to-bottom" type="button" x-show="$store.ui.showScrollButton" x-cloak
+        @click="$store.ui.forceScrollToBottom('messages')"
+        title="Scroll to bottom" aria-label="Scroll to bottom">
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M19 12l-7 7-7-7" />
+    </svg>
+</button>
+
 {{ extension_slot("above_input_bar") }}
 
-<!-- invisible upload form -->
-{% if config.get('enable_file_upload') %}
-{% include 'chat/upload.html' %}
-{% endif %}
-
 <!-- input field -->
-<div id="input">
+<div id="input" {% if config.get('dock_input_bar') %}class="docked"{% endif %}>
+    {% if config.get('enable_file_upload') %}
+    {% include 'chat/upload.html' %}
+    {% endif %}
+
     <!-- steering queue: messages sent while the AI is busy -->
     <template x-if="$store.stream.state !== 'idle' && $store.stream.queued.length > 0">
         <div class="steering-queue">
@@ -252,6 +282,36 @@
 
     <div class="input-wrapper">
         {% include 'chat/input.html' %}
+    </div>
+
+    <div id="autocomplete-anchor" x-data="commandAutocomplete()" x-cloak style="position: absolute; left: 0; bottom: 0; z-index: 60;">
+        <div class="autocomplete-dropdown" x-show="visible" style="position: absolute;"
+             @click.outside="hide()"
+             x-effect="$el.closest('#input').querySelector('.input-wrapper')?.classList.toggle('ac-open', visible); syncPos()">
+            <div class="autocomplete-header">
+                <div class="autocomplete-tabs">
+                    <template x-for="tab in tabs" :key="tab.category">
+                        <button type="button" class="autocomplete-tab"
+                                :class="{ 'active': activeTab === tab.category }"
+                                @click="pickTab(tab.category)">
+                            <span class="tab-name" x-text="tab.category"></span>
+                            <span class="tab-count" x-text="tab.count"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+            <div class="autocomplete-list" x-ref="list">
+                <template x-for="cmd in items" :key="cmd.name">
+                    <div class="autocomplete-item"
+                         :class="{ 'selected': selectedName === cmd.name, 'spacer': cmd.spacer }"
+                         @click="cmd.spacer || accept()"
+                         @mouseenter="cmd.spacer || select(items.indexOf(cmd))">
+                        <span class="cmd-name" x-html="cmd.nameHtml"></span>
+                        <span class="cmd-desc" x-text="cmd.desc"></span>
+                    </div>
+                </template>
+            </div>
+        </div>
     </div>
 </div>
 

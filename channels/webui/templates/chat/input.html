@@ -1,5 +1,5 @@
 {% if config.get('enable_file_upload') %}
-<button id="upload" @click="$refs['file-input'].click()" title="Upload file or paste images (Ctrl+V)" aria-label="Upload file or paste images (Ctrl+V)">
+<button id="upload" @click="$refs['file-input'].click()" title="Upload file, drop files anywhere in the chat window, or paste images (Ctrl+V)" aria-label="Upload file, drop files anywhere in the chat window, or paste images (Ctrl+V)">
     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
     </svg>
@@ -27,6 +27,8 @@
     {% if config.get('enable_file_upload') %}
     @paste="$store.upload.pasteImage($event)"
     {% endif %}
+    @input="cmdAutocompleteInstance()?.watch($event.target.value)"
+    @keydown.capture="cmdAutocompleteInstance()?.toggle($event)"
     @keydown.ctrl.up.prevent="$store.chat.historyPrev(); $autosize($el)"
     @keydown.ctrl.down.prevent="$store.chat.historyNext(); $autosize($el)"
     @keydown.enter="
@@ -38,32 +40,56 @@
             $el.style.height = '48px';
         }
     "
-    @focus="$autosize($el)"
-    @blur="$el.style.height = '48px'"
+    @focus="if ($store.chat.user_input) $autosize($el)"
+    @blur="$autosize($el)"
 ></textarea>
 
 {{ extension_slot("after_input") }}
+
+{# extra controls beside the textarea: upload and send stay when the input
+   grows multiline, the rest collapse away - see .input-wrapper.is-multiline #}
+<div class="input-actions">
+
+{% if config.get("enable_model_switcher") and config.get("enable_admin_settings") %}
+<div class="model-switcher" x-data="modelQuickSwitch()" x-show="!$store.ui.isMobile" x-cloak>
+    <select class="model-select" :value="currentModel" :disabled="saving"
+            @change="setModel($event.target.value)"
+            @focus="lazyFetch()"
+            title="Switch model">
+        <template x-for="model in options" :key="model">
+            <option :value="model" x-text="model"></option>
+        </template>
+    </select>
+</div>
+{% endif %}
+
+{% if config.get("enable_thinking_toggle") and config.get("enable_admin_settings") %}
+<div class="thinking-toggle" x-data="thinkingToggle({{ 'true' if core_config.get('model', 'enable_thinking', default=True) else 'false' }})" x-cloak>
+    <button type="button" :title="enabled ? 'Thinking on' : 'Thinking off'" :aria-pressed="enabled" :aria-disabled="saving" @click="toggle()">
+        <span class="icon-on" x-show="enabled">{% include 'svg/brain.svg' %}</span>
+        <span class="icon-off" x-show="!enabled" x-cloak>{% include 'svg/brain_off.svg' %}</span>
+    </button>
+</div>
+{% endif %}
 
 {% if config.get('enable_context_pill') %}
 {% include 'chat/context_pill.html' %}
 {% endif %}
 
-<button id="send" aria-label="Send message" x-show="$store.stream.state === 'idle'"
+<button id="send" aria-label="Send message" :class="{ 'action-last': $store.stream.state === 'idle' }" x-show="$store.stream.state === 'idle'"
     @click="
         $event.preventDefault();
         if (!$store.chat.user_input) { return; }
 
         await $store.chat.send($store.chat.user_input);
-        $el.style.height = '48px';
+        if ($refs['user-input']) $refs['user-input'].style.height = '48px';
     "
->Send</button>
+>{% include 'svg/send.svg' %}</button>
 
-<button id="stop" aria-label="Stop generation" x-show="$store.stream.state != 'idle'" x-cloak @click="
-await simpleSocketSend({
-    'type': 'stop'
-})
+<button id="stop" aria-label="Stop generation" :class="{ 'action-last': $store.stream.state != 'idle' }" x-show="$store.stream.state != 'idle'" x-cloak @click="
+await stopActiveStream()
 ">
-    <span class="stop-text">Stop</span>
+    {% include 'svg/stop.svg' %}
     <!--
     TODO: add typewriter back into the webui
     <span class="streaming-icon">
@@ -87,3 +113,5 @@ await simpleSocketSend({
     </span>
     -->
 </button>
+
+</div><!-- /.input-actions -->

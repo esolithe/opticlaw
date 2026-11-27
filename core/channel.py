@@ -48,6 +48,9 @@ class Channel:
         self.commands = core.commands.Commands(self)
         self._last_cmd_was_temporary = False
 
+        # cache group_history() results
+        self._grouped_history_cache = {"key": None, "turns": None, "count": 0}
+
         self.queued_message = None # used for mid-stream steering of the AI's next action
         self.sending_message = False # used to track whether the channel is currently sending/streaming a message
         
@@ -495,6 +498,14 @@ class Channel:
             if not file_data:
                 continue
 
+            # let module hooks process files in their own way
+            blocks = await self._module_process_upload(filename, file_data)
+            if blocks:
+                for module_name, block in blocks:
+                    content_blocks.append(block)
+                    filenames.append(f"{filename} (processed by {module_name})")
+                continue
+
             mime_type = self._sniff_mime(file_data)
 
             if mime_type.startswith("image/"):
@@ -554,6 +565,26 @@ class Channel:
             return message_dict
 
         return {"role": "user", "content": message}
+
+    async def _module_process_upload(self, filename: str, file_data: bytes):
+        """let modules replace multimodal content blocks with their own processed versions"""
+        block_mods = []
+
+        for module_name, module in self.manager.modules.items():
+            try:
+                if asyncio.iscoroutinefunction(module.on_upload):
+                    block = await module.on_upload(filename, file_data)
+                    if block:
+                        block_mods.append((module_name, block))
+                else:
+                    block = module.on_upload(filename, file_data)
+                    if block:
+                        block_mods.append((module_name, block))
+            except Exception as e:
+                self.log("module error", f"{module_name}: in on_upload(): {core.detail_error(e)}")
+                continue
+
+        return block_mods
 
     def format_message(self, orig_message: dict):
         formatted = ""
@@ -1318,4 +1349,42 @@ class Channel:
         takes a list of messages and turns it into turns that are identical to the ones shown by get_turns_stream()
         for displaying message history in the same grouped turns format
         """
-        return await self.turncollector.group_history(await self.context.chat.messages.get())
+        messages = self.context.chat.messages
+        chat_id = self.context.chat.get("id")
+
+        if chat_id is None or messages.revision is None:
+            return await self.turncollector.group_history(await messages.get())
+
+        cache = self._grouped_history_cache
+
+        # same revision and no mid-history mutation: nothing changed
+        if (cache["turns"] is not None and cache["key"] == (chat_id, messages.revision)
+                and messages.mutated_below is None):
+            return cache["turns"]
+
+        data = await messages.get()
+        turns = None
+
+        if (cache["turns"] is not None and cache["key"][0] == chat_id
+                and messages.mutated_below is None and len(data) >= cache["count"]):
+            if cache["turns"] and cache["turns"][-1]["role"] == "assistant":
+                boundary = cache["turns"][-1]["first_message_index"]
+                prefix = cache["turns"][:-1]
+            else:
+                boundary = cache["count"]
+                prefix = cache["turns"]
+
+            tail = await self.turncollector.group_history(data[boundary:], offset=boundary)
+            turns = prefix + tail
+
+        if turns is None:
+            # no usable cache, a chat switch, or a mid-history mutation
+            turns = await self.turncollector.group_history(data)
+
+        messages.mutated_below = None
+        self._grouped_history_cache = {
+            "key": (chat_id, messages.revision),
+            "turns": turns,
+            "count": len(data),
+        }
+        return turns
